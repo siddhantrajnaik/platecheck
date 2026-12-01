@@ -69,7 +69,7 @@ function suggestions(exp, res, a) {
   } else put("5.8", a?.settings?.efficiency ? "" : "No standard curve in this run; efficiency assumed 100% (2 per cycle). Add your validation data here.", "");
   // 5.4 software
   const sw = /software|version|\bv(er)?\.?\s?\d|\d+\.\d+/i.test(instr || "");
-  put("5.4", `Cq values from the instrument software${sw ? ` (${instr})` : ": name and version not recorded, add them here"}; checks and analysis in PlateCheck ${APP_VERSION} (build ${BUILD}, parser ${PARSER_VERSION}), https://siddhantrajnaik.github.io/platecheck/.`, sw ? "yes" : "");
+  put("5.4", `Cq values from the instrument software${sw ? ` (${instr})` : ": name and version not recorded, add them here"}; checks and analysis in PlateCheck ${APP_VERSION} (build ${BUILD}, parser ${PARSER_VERSION}), https://platecheck.page/.`, sw ? "yes" : "");
   // 5.5 / 5.6 / 3.5 controls
   const ctr = res.controls || [], present = ctr.filter(c => c.wells.length);
   if (present.length) put("5.5", [...new Set(present.map(c => c.label))].map(l => { const cs = present.filter(c => c.label === l); return `${l}: ${cs.reduce((n, c) => n + c.wells.length, 0)} wells for ${cs.map(c => c.target).join(", ")}`; }).join("; ") + ".");

@@ -2,7 +2,7 @@
 
 **Check your qPCR run before you trust the numbers.**
 
-Live: https://siddhantrajnaik.github.io/platecheck/
+Live: https://platecheck.page/
 
 I made PlateCheck to catch the boring mistakes in a qPCR run before you analyse it: a mislabelled well, an NTC that came up, replicates that don't agree, a missing control, a standard curve that's off. You upload the export from your instrument and it shows you what looks off, with the exact values behind each flag.
 

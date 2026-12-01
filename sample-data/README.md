@@ -2,7 +2,7 @@
 
 These files are made up (synthetic; each file says so in its first line) but laid out like real instrument exports. Each one has a few problems planted in it so you can see what PlateCheck catches.
 
-Open https://siddhantrajnaik.github.io/platecheck/ and drop the files for one run onto the home page, all at once. It works out which file is which and takes you straight to the review.
+Open https://platecheck.page/ and drop the files for one run onto the home page, all at once. It works out which file is which and takes you straight to the review.
 
 ## 1. Bio-Rad CFX96, SYBR Green (start here)
 
