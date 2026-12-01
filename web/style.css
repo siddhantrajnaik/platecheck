@@ -344,8 +344,6 @@ dialog form { margin-top: 16px; }
 .hd-title { margin: 0; font-size: 1.1rem; font-weight: 600; }
 .hd-sub { margin: 0 0 10px; color: var(--muted); font-size: .92rem; }
 .home-drop .btn input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
-.home-alt { display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: .92rem; }
-.home-alt label.link input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .home-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin-top: 56px; padding-top: 32px; border-top: 1px solid var(--rule-soft); }
 .home-cols h2 { font-size: 1.05rem; margin-bottom: 10px; }
 .home-cols ul, .home-cols ol { padding-left: 1.1rem; display: grid; gap: 6px; color: var(--ink); }

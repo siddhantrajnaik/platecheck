@@ -28,7 +28,7 @@ It reads exports from QuantStudio, Bio-Rad CFX, ABI 7500/7900HT and LightCycler 
 python -m http.server 8123 --directory web
 ```
 
-Then open http://localhost:8123 and click **No file handy? Try it with a sample run**.
+Then open http://localhost:8123 and drop the files of one run from [sample-data/](sample-data/) onto the home page.
 
 There's also a command-line version (needs Node 20+):
 

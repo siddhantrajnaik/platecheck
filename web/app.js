@@ -2,7 +2,7 @@
 import * as C from "./core.js";
 import * as R from "./report.js";
 import * as S from "./store.js";
-import { demoFiles, DEMO_CONTEXT, DEMO_TITLE } from "./demo.js";
+// (demo.js holds the sample run used by the tests; the home page no longer offers it)
 import { plot } from "./charts.js";
 import * as Q from "./absquant.js"; // absolute quantity of unknowns from the standard curves
 import * as M from "./miqe.js"; // MIQE 2.0 checklist
@@ -230,10 +230,7 @@ function home() {
         CREDIT.bio && h("p", { class: "lede" }, CREDIT.bio),
         h("p", { class: "beta-note" }, h("span", { class: "beta" }, "Beta"), " PlateCheck has been checked against published data and other software, but it is new. Compare its results with your own analysis before you rely on them, and ",
           h("a", { href: `mailto:${CREDIT.email}?subject=PlateCheck%20beta`, class: "link" }, "email me"), " any file it reads wrongly."),
-        bigDrop(),
-        h("div", { class: "home-alt" },
-          h("button", { class: "link", type: "button", onclick: loadDemo }, "No file handy? Try it with a sample run"),
-          h("label", { class: "link" }, "Open a run you saved earlier", h("input", { type: "file", accept: ".json,application/json", onchange: e => importPacket(e.target.files[0]) })))),
+        bigDrop()),
       h("figure", { class: "welcome-plate" }, plateArt(8, 12, lit))),
     // Four dropdowns, closed to begin with, instead of three tall sections: the home page stays short.
     h("section", { class: "home-more", "aria-label": "About PlateCheck" },
@@ -339,19 +336,6 @@ function quickNote() {
 }
 
 // ---------------------------------------------------------------- experiment lifecycle (FR-1, FR-23)
-async function loadDemo() {
-  const f = demoFiles(), a = actor();
-  const e = C.newExperiment({ title: DEMO_TITLE, operator: "Demo user", project: "PlateCheck demo" }, a);
-  e.source = C.fileRecord({ name: "demo_results.csv", text: f.results, sha: await C.sha256(f.results), actor: a, format: C.parseResults(f.results).format });
-  e.amp = C.fileRecord({ name: "demo_amplification.csv", text: f.amp, sha: await C.sha256(f.amp), actor: a });
-  e.melt = C.fileRecord({ name: "demo_melt_derivative.csv", text: f.melt, sha: await C.sha256(f.melt), actor: a, valueType: "derivative" });
-  for (const k of ["source", "amp", "melt"]) C.logAudit(e, a, "file.import", `${e[k].name} (sha256 ${e[k].sha256.slice(0, 12)}…)`);
-  e.context = { ...DEMO_CONTEXT };
-  Object.assign(e.ruleset.values, { meltChecks: true, expectPositive: true, expectNrt: true });
-  C.logAudit(e, a, "ruleset.edit", "Demo: enabled melt checks and expected positive and no-RT controls");
-  Object.assign(st, { exp: e, tab: "findings", sel: new Set(), selFinding: null, pending: {} });
-  reanalyze(); persist(); render(); scrollTo(0, 0);
-}
 // Deletes a saved run after a warning. Used by the × in the run list and by Setup.
 function deleteRun(id, title) {
   if (!confirm(`Delete “${title}”?
@@ -1086,7 +1070,7 @@ VIEWS.report = () => {
             if (notes.length) flash(`RDML saved. Not in the file: ${notes.join(" ")}`); // before the re-render, so it shows now
             log("RDML", name, true); }),
           box("Results (JSON)", "Everything above in one structured file, for scripts.", "Download JSON", go("Structured results", `${base}-results.json`, () => R.structuredJson(st.exp, st.res), "application/json")),
-          box("Whole run (packet)", "The run with its original files and history. Open it here again later with “Open a run you saved earlier”.", "Download packet", go("Experiment packet", `${base}.platecheck.json`, () => R.packetJson(st.exp, st.res), "application/json"))))),
+          box("Whole run (packet)", "The run with its original files and history. Open it here again later by dropping it on the home page.", "Download packet", go("Experiment packet", `${base}.platecheck.json`, () => R.packetJson(st.exp, st.res), "application/json"))))),
     miqeCard(base, log),
     card(h("h2", null, "Preview"), frame)];
 };
