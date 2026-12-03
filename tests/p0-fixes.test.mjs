@@ -72,8 +72,9 @@ test("a decision on A3 is not applied to H12 when the file is replaced (audit re
 test("the same flag keeps its decision when lines move; different values make it stale", () => {
   const exp = C.newExperiment({ title: "rev2" }, "qa");
   let f = load(exp, mkRun("A3"), "a").findings.find(x => x.rule === "ntc_amplification"); decide(exp, f, "ok");
-  // same well, same values, different line (an extra row before it)
-  const moved = ["Well,Sample Name,Target Name,Task,Cq", "C9,s3,GAPDH,UNKNOWN,22", "A1,s1,GAPDH,UNKNOWN,20.1", "A2,s1,GAPDH,UNKNOWN,20.2", "A3,NTC,GAPDH,NTC,30.5", "B1,s2,GAPDH,UNKNOWN,21"].join("\n");
+  // same well, same values, different line (an extra row before it). The extra sample is earlier than B1 (Ct 21), so
+  // the latest sample the NTC is compared with, and so the flag's text, stay the same.
+  const moved = ["Well,Sample Name,Target Name,Task,Cq", "C9,s3,GAPDH,UNKNOWN,20.5", "A1,s1,GAPDH,UNKNOWN,20.1", "A2,s1,GAPDH,UNKNOWN,20.2", "A3,NTC,GAPDH,NTC,30.5", "B1,s2,GAPDH,UNKNOWN,21"].join("\n");
   let r = load(exp, moved, "c"); f = r.findings.find(x => x.rule === "ntc_amplification");
   assert.equal(C.reviewOf(exp.reviews, f)?.note, "ok");
   // same well, different Ct: the decision was about other values, so it's stale

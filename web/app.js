@@ -43,13 +43,15 @@ const when = iso => (iso ? iso.slice(0, 16).replace("T", " ") : "");
 let plateHost = null, plate3d = null, webglFailed = false, mapRefresh = null;
 
 // ---------------------------------------------------------------- state changes
+// The NTC summaries of the other saved runs, for the "NTC also amplified in other runs" check.
+const otherRuns = () => S.index().filter(x => x.id !== st.exp?.id && x.ntc).map(({ id, title, date, updated, ntc }) => ({ id, title, date, updated, ntc }));
 function reanalyze() {
   st.err = null;
-  try { st.res = st.exp ? C.analyze(st.exp) : null; } catch (e) { st.res = null; st.err = e.message; }
+  try { st.res = st.exp ? C.analyze(st.exp, { history: otherRuns() }) : null; } catch (e) { st.res = null; st.err = e.message; }
 }
 function persist() {
   if (!st.exp) return;
-  try { S.save(st.exp, st.res?.summary); st.saveError = null; }
+  try { S.save(st.exp, st.res?.summary, st.res ? C.ntcSummary(st.res) : undefined); st.saveError = null; }
   catch { st.saveError = "Could not save to this browser's storage (it may be full or disabled). Export the experiment packet to keep your work."; }
 }
 // Every user change is logged to the audit history, re-analysed and autosaved.
@@ -294,6 +296,8 @@ async function quickFiles(fileList) {
   }
   const r = results[0], a = actor();
   const e = C.newExperiment({ title: noExt(r.workbook?.name || r.name), operator: actor() === "local user" ? "" : actor() }, a);
+  const fileDate = r.parsed ? C.fileRunDate(r.parsed) : null; // the run date written in the file, when it has one
+  if (fileDate) e.date = fileDate.slice(0, 10);
   Object.assign(st, { exp: e, pending: {}, sel: new Set(), selFinding: null });
   const book = i => (i.workbook ? { workbook: i.workbook } : {});
   if (r.needsPlateSize) st.pending.results = { name: r.name, text: r.text, sha: r.sha, ...book(r), error: r.error.message, details: r.error.details || {} };
@@ -319,7 +323,11 @@ async function quickFiles(fileList) {
     // what the RDML file says that matters here: no Cq values, left-out reactions, which targets it marks as references
     rdml: rd ? [...rd.warnings, ...(rd.references.length ? [`The RDML file marks ${rd.references.join(", ")} as reference gene${rd.references.length > 1 ? "s" : ""}; choose ${rd.references.length > 1 ? "them" : "it"} as references in the Analysis step.`] : [])] : [] };
   st.tab = r.needsPlateSize ? "data" : "findings";
-  reanalyze(); persist(); render(); scrollTo(0, 0);
+  reanalyze();
+  // The same plate already saved (same wells, targets and Cts; core.ntcSummary's fingerprint): say so, once, on import.
+  const fp = st.res ? C.ntcSummary(st.res).fp : "", twin = fp && S.index().find(x => x.id !== e.id && x.ntc?.fp === fp);
+  if (twin) st.quick.duplicate = { title: twin.title, date: twin.date };
+  persist(); render(); scrollTo(0, 0);
 }
 function quickNote() {
   const q = st.quick;
@@ -328,6 +336,7 @@ function quickNote() {
     h("p", null, `Read ${q.rows} rows from ${q.files[0]}` + (q.curvesOf?.length ? `, with its ${q.curvesOf.join(" and ")} curves` : q.files.length > 1 ? `, plus the curves in ${q.files.slice(1).join(" and ")}` : "") + "." +
       (q.melt ? ` Melt values were read as ${q.melt === "derivative" ? "a derivative (−dF/dT)" : "raw fluorescence"}; if that's wrong, change “These values are” on the melt file's card on the Files step.` : "") + (q.skipped.length ? ` I couldn't read ${q.skipped.join(", ")}, so it was left out.` : "")),
     (q.rdml || []).map(t => h("p", { class: "warn-line" }, t)),
+    q.duplicate && h("p", { class: "warn-line" }, `This looks like the same plate as “${q.duplicate.title}”${q.duplicate.date ? ` (${q.duplicate.date})` : ""}, which is already saved here: the same wells, targets and Ct values. If it's the same run, keep one copy (Undo below removes this one). Copies of a plate don't count for each other in the NTC-across-runs check.`),
     q.otherSheets?.why ? h("p", { class: "warn-line" }, q.otherSheets.why) : q.otherSheets && h("p", { class: "warn-line" }, `Check the sheet: this workbook has other sheets that also look like results (${q.otherSheets.others.map(s => `“${s}”`).join(", ")}). I used “${q.otherSheets.used}”. If that's the wrong one, open the Upload page, click Replace and pick the right sheet.`),
     h("div", { class: "row" },
       h("button", { class: "link", type: "button", onclick: () => goTab("data") }, "See what was read"),
@@ -346,6 +355,7 @@ If you might need it later, cancel and download the run first (Report, then Othe
   try { S.remove(id); } catch { flash("Couldn't delete the run: this browser's storage isn't available.", true); return render(); }
   if (st.exp?.id === id) { st.exp = null; st.res = null; st.pending = {}; st.sel = new Set(); st.selFinding = null; }
   if (st.quick?.id === id) st.quick = null;
+  if (st.exp) { reanalyze(); persist(); }
   flash(`Deleted “${title}”.`);
   render();
 }
@@ -477,7 +487,7 @@ function preview(kind, p) {
   }
   const keys = r.rows.map(x => x.key).filter(Boolean);
   const roles = C.groupBy(r.rows.filter(x => x.role), x => x.role);
-  const inferredNtc = r.rows.filter(x => !x.role && x.sample && /^(ntc|no[\s_-]?template([\s_-]?control)?|water|h2o|blank)$/i.test(x.sample)).length;
+  const inferredNtc = r.rows.filter(x => (!x.role || x.role === "sample") && C.looksLikeNtcName(x.sample, x.target)).length;
   return h("div", { class: "preview" }, h("b", null, `Preview of ${p.name}. Check it before importing.`), sheetPicker(kind, p),
     kv([["Detected format", r.formatLabel], ["Columns used", Object.entries(r.columns).map(([k, v]) => `${C.FIELD_LABEL[k] || k} ← “${v}”`).join(", ")],
       ["Columns not used", r.unrecognized.join(", ")], ["Rows parsed", String(r.rows.length)],
@@ -737,7 +747,7 @@ function setNA(role, target, reason) {
   else { flash("Enter a reason before marking a control not applicable.", true); renderMain(); }
 }
 // Thresholds workstream: sdCtDependent, sdPoissonK, lateCtThreshold, nrtMargin and minStdRange added.
-const RULE_GROUPS = [["Replicates", ["sdThreshold", "sdCtDependent", "sdPoissonK", "lateCtThreshold"]], ["Controls", ["expectNtc", "expectPositive", "expectNrt", "ntcCtThreshold", "nrtMargin"]],
+const RULE_GROUPS = [["Replicates", ["sdThreshold", "sdCtDependent", "sdPoissonK", "lateCtThreshold"]], ["Controls", ["expectNtc", "expectPositive", "expectNrt", "ntcMargin", "ntcCtThreshold", "ntcRecurMin", "ntcRecurRuns", "nrtMargin"]],
   ["Curves", ["ctTolerance", "meltChecks", "meltTmTolerance", "meltSecondaryRatio", "meltPeakSeparation"]], ["Standard curve", ["effMin", "effMax", "r2Min", "minStdLevels", "minStdRange"]]];
 const onoff = v => (v === true ? "on" : v === false ? "off" : String(v));
 VIEWS.context = () => {
@@ -791,13 +801,16 @@ const SEV = { high: 0, medium: 1, low: 2, info: 3 };
 function sorted(list) {
   const by = st.sort, s = (a, b) => String(a ?? "~").localeCompare(String(b ?? "~")), sv = (a, b) => SEV[a.severity] - SEV[b.severity];
   const cmp = { well: (a, b) => C.wellOrder(a.wells[0]) - C.wellOrder(b.wells[0]) || sv(a, b), sample: (a, b) => s(a.sample, b.sample) || sv(a, b),
-    target: (a, b) => s(a.target, b.target) || sv(a, b), category: (a, b) => s(a.category, b.category) || sv(a, b), rule: (a, b) => s(a.rule, b.rule), severity: sv };
+    target: (a, b) => s(a.target, b.target) || sv(a, b), category: (a, b) => s(a.category, b.category) || sv(a, b), rule: (a, b) => s(a.rule, b.rule),
+    severity: (a, b) => sv(a, b) || ctl(a) - ctl(b) }; // within a severity, control flags (NTC, No-RT, positive) first
+  const ctl = f => (C.RULES[f.rule]?.group === "Controls" || f.rule === "negative_named_sample" ? 0 : 1);
   return [...list].sort(cmp[by]);
 }
 function setReview(f, patch) {
   // A stale decision (made on different values) isn't carried into the new one: the new decision starts fresh.
   const old = C.reviewOf(st.exp.reviews, f) || {}, next = { ...old, ...patch, by: actor(), at: new Date().toISOString(),
-    rule: f.rule, rule_version: f.rule_version, title: f.title, description: f.description, evidence: C.evidenceKey(f) };
+    rule: f.rule, rule_version: f.rule_version, title: f.title, description: f.description, evidence: C.evidenceKey(f),
+    ...(f.rkey ? { rkey: f.rkey, severity: f.severity } : {}) }; // the facts the decision is about (see differs in core.js)
   const what = "disposition" in patch ? `disposition ${C.DISPOSITION_LABEL[old.disposition || "unreviewed"]} → ${C.DISPOSITION_LABEL[patch.disposition]}` : `note: "${old.note || ""}" → "${patch.note}"`;
   change("review", `${f.id}: ${what}`, () => (st.exp.reviews[f.id] = next), { rerender: "disposition" in patch });
 }
@@ -924,7 +937,7 @@ VIEWS.findings = () => {
         // Informational notes don't need a decision, so they are counted apart from the total to go through.
         const hi = sev.high || 0, md = sev.medium || 0, mn = sev.low || 0, inf = sev.info || 0;
         const parts = [hi && `${hi} need${hi === 1 ? "s" : ""} a look`, md && `${md} worth checking`, mn && `${mn} minor note${mn === 1 ? "" : "s"}`, inf && `${inf} for information`].filter(Boolean);
-        return parts.length ? `${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts.at(-1) : parts[0]}.` + (sum.total ? ` You've gone through ${sum.reviewed} of the ${sum.total} that need a decision.` : "") : "Nothing was flagged.";
+        return parts.length ? `${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts.at(-1) : parts[0]}.` + (sum.total ? ` You've gone through ${sum.reviewed} of the ${sum.total} that need a decision.` : "") + (sum.staleDecisions ? ` ${sum.staleDecisions === 1 ? "1 earlier decision no longer applies" : `${sum.staleDecisions} earlier decisions no longer apply`} because the flag changed or went away.` : "") : "Nothing was flagged.";
       })()),
       h("details", { class: "scope" }, h("summary", null, `What was checked: ${res.checksRun.length} groups of checks, ${res.notAssessed.length} item${res.notAssessed.length === 1 ? "" : "s"} not assessed`),
         h("div", { class: "scope-cols" },
@@ -1134,6 +1147,28 @@ catch (err) {
   Object.assign(st, { exp: null, res: null });
   render();
   flash(`Couldn't open “${first?.title || "the last run"}” (${err?.message || err}). It is still saved; open it from the list, or export it from there and report the problem.`, true);
+}
+// Runs saved before NTC summaries were kept have none: work them out in the background, one run per tick, the 50 most
+// recent at most. A run that can't be loaded or analysed is skipped (never removed here). When done, the open run is
+// redrawn only if its "NTC also amplified in other runs" flags changed.
+{
+  const todo = S.index().filter(x => !x.ntc || !x.ntc.fp).slice(0, 50).map(x => x.id);
+  const recurIds = res => (res?.findings || []).filter(f => f.rule === "ntc_recurring").map(f => f.id).sort().join("\n");
+  const step = () => {
+    const id = todo.shift();
+    if (id === undefined) {
+      if (!st.exp || !st.res) return;
+      try {
+        if (recurIds(C.analyze(st.exp, { history: otherRuns() })) !== recurIds(st.res)) { reanalyze(); render(); }
+      } catch { /* leave the open run as it is */ }
+      return;
+    }
+    let exp = null, sum = null;
+    try { exp = S.load(id); if (exp) sum = C.ntcSummary(C.analyze(exp)); } catch { /* a run that can't be read is skipped */ }
+    if (sum) { try { S.setNtc(id, sum); } catch { return; } } // storage full: stop here and try again next time
+    setTimeout(step, 0);
+  };
+  if (todo.length) setTimeout(step, 0);
 }
 
 // Clickable table rows (replicate sets, LinRegPCR wells) work from the keyboard too: Enter or Space on a focused row.

@@ -6,12 +6,33 @@ const ls = () => globalThis.localStorage;
 const read = (k, d) => { try { const s = ls().getItem(P + k); return s ? JSON.parse(s) : d; } catch { return d; } };
 const write = (k, v) => ls().setItem(P + k, JSON.stringify(v)); // throws when storage is full or disabled
 
+// A run's NTC summary (core.ntcSummary), or undefined when it isn't well-formed: { t: target names, h: [{ target, ct, n }],
+// fp: fingerprint of the wells and Cts, d: run date from the file or null }.
+function cleanNtc(n) {
+  if (!n || typeof n !== "object" || Array.isArray(n) || !Array.isArray(n.t) || !Array.isArray(n.h)) return undefined;
+  return { t: n.t.filter(x => typeof x === "string").slice(0, 500),
+    h: n.h.filter(x => x && typeof x === "object" && typeof x.target === "string" && typeof x.ct === "number" && Number.isFinite(x.ct))
+      .slice(0, 500).map(x => ({ target: x.target, ct: x.ct, n: Number.isInteger(x.n) && x.n > 0 ? x.n : 1 })),
+    fp: typeof n.fp === "string" ? n.fp.slice(0, 64) : "", d: typeof n.d === "string" ? n.d.slice(0, 16) : null };
+}
 // The list of runs, ignoring anything that isn't a proper entry (storage can be damaged or edited by hand).
 export function index() {
   const v = read("index", []);
   return (Array.isArray(v) ? v : []).filter(e => e && typeof e === "object" && typeof e.id === "string" && e.id)
-    .map(e => ({ id: e.id, title: typeof e.title === "string" && e.title ? e.title : "Untitled run", date: typeof e.date === "string" ? e.date : "",
-      updated: typeof e.updated === "string" ? e.updated : "", status: typeof e.status === "string" ? e.status : "no_data", label: typeof e.label === "string" ? e.label : "" }));
+    .map(e => {
+      const out = { id: e.id, title: typeof e.title === "string" && e.title ? e.title : "Untitled run", date: typeof e.date === "string" ? e.date : "",
+        updated: typeof e.updated === "string" ? e.updated : "", status: typeof e.status === "string" ? e.status : "no_data", label: typeof e.label === "string" ? e.label : "" };
+      const ntc = cleanNtc(e.ntc);
+      if (ntc) out.ntc = ntc;
+      return out;
+    });
+}
+// Stores a run's NTC summary on its index entry (used to fill it in for runs saved before it was kept).
+export function setNtc(id, ntc) {
+  const idx = index(), e = idx.find(x => x.id === id), n = cleanNtc(ntc);
+  if (!e || !n) return;
+  e.ntc = n;
+  write("index", idx);
 }
 // ---- File texts in IndexedDB
 // The imported files (results, amplification, melt) are most of a run: a 384-well, 4-dye run with curves is about 6 MB
@@ -86,10 +107,14 @@ export function load(id) {
     return normalizeExperiment(e);
   } catch { return null; }
 }
-export function save(exp, summary) {
+// ntc: core.ntcSummary of the run's analysis; when left out, the entry keeps the summary it had.
+export function save(exp, summary, ntc) {
   writeRun(exp);
-  const idx = index().filter(e => e.id !== exp.id);
-  idx.unshift({ id: exp.id, title: exp.title, date: exp.date, updated: exp.updated, status: summary?.status || "no_data", label: summary?.label || "No data imported" });
+  const all = index(), prev = all.find(e => e.id === exp.id), idx = all.filter(e => e.id !== exp.id);
+  const entry = { id: exp.id, title: exp.title, date: exp.date, updated: exp.updated, status: summary?.status || "no_data", label: summary?.label || "No data imported" };
+  const n = ntc === undefined ? prev?.ntc : cleanNtc(ntc);
+  if (n) entry.ntc = n;
+  idx.unshift(entry);
   write("index", idx);
 }
 export function remove(id) {

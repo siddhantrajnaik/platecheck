@@ -82,7 +82,9 @@ const PLANTS = {
   "garbled Ct": { edit: w => (at(w, "A6").ct = "#VALUE!"), rule: "non_numeric_ct", well: "A6" },
   "sample did not amplify": { edit: w => (at(w, "A7").ct = null), rule: "missing_ct", well: "A7" },
   "one replicate 1.5 cycles off": { edit: w => (at(w, "A8").ct += 1.5), rule: "replicate_dispersion", well: "A8" },
-  "NTC amplifies early": { edit: w => (w.find(x => x.role === "ntc").ct = 29.5), rule: "ntc_amplification", severity: "high" },
+  // The first NTC is GAPDH's, whose latest sample is near Ct 18: rated by the gap to it (NTC margin 5), or by Ct 35 with the margin off.
+  "NTC amplifies close behind the samples": { edit: w => (w.find(x => x.role === "ntc").ct = 21), rule: "ntc_amplification", severity: "high" },
+  "NTC amplifies early (margin off)": { edit: w => (w.find(x => x.role === "ntc").ct = 29.5), values: { ntcMargin: 0 }, rule: "ntc_amplification", severity: "high" },
   "NTC amplifies late": { edit: w => (w.find(x => x.role === "ntc").ct = 37.5), rule: "ntc_amplification", severity: "medium" },
   "NTC wells left off the plate": { edit: w => { for (let i = w.length - 1; i >= 0; i--) if (w[i].role === "ntc" && w[i].target === "IL6") w.splice(i, 1); }, rule: "missing_control" },
   "positive control failed": { edit: w => (w.find(x => x.role === "positive").ct = null), rule: "positive_control_failed" },
@@ -94,7 +96,7 @@ const PLANTS = {
 for (const [name, p] of Object.entries(PLANTS)) test(`planted: ${name} is caught by ${p.rule}`, () => {
   for (let n = 0; n < 20; n++) {
     const w = cleanPlate(); p.edit(w);
-    const hits = run(w).findings.filter(f => f.rule === p.rule);
+    const hits = run(w, { values: p.values }).findings.filter(f => f.rule === p.rule);
     assert.ok(hits.length > 0, `plate ${n}: ${p.rule} did not fire`);
     if (p.well) assert.ok(hits.some(f => f.wells.includes(p.well)), `plate ${n}: fired on ${hits.map(f => f.wells.join(" ")).join("; ")}, not ${p.well}`);
     if (p.severity) assert.equal(hits[0].severity, p.severity, `plate ${n}`);

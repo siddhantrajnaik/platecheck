@@ -51,7 +51,7 @@ export const IMPORT_TEMPLATE =
 
 // ---------------------------------------------------------------- rule catalog
 // Severity is a property of the rule (PRD §9), not a generic score.
-const V = "0.4.0"; // rule-set version: bump when a rule is added or its logic changes
+const V = "0.5.0"; // rule-set version: bump when a rule is added or its logic changes
 const BASIS = "Informed by MIQE 2.0 guidance. The default thresholds are starting points, not yet reviewed by a qPCR expert; change them to match your lab.";
 export const RULES_REVIEW = { status: "Not yet reviewed by a qPCR domain expert", reviewed_on: null };
 export const RULES = {
@@ -67,6 +67,9 @@ export const RULES = {
   unmapped_role: { group: "Structure", category: "missing_context", severity: "medium", title: "Role in file not recognised",
     checks: "Roles or tasks in the file map to a known role.",
     why: "Labels such as “Neg Ctrl” are ambiguous (NTC, no-RT or a negative sample). The well is treated as a sample until you assign a role." },
+  negative_named_sample: { group: "Structure", category: "missing_context", severity: "medium", title: "Sample named like a negative control",
+    checks: "Wells analysed as samples are not named like a negative control (“Neg Ctrl”, “negative”, “FC NEG”, “extraction blank”).",
+    why: "A negative control analysed as a sample enters replicate groups, fold changes and statistics, and its own controls aren't checked. The name doesn't say which kind of negative it is (NTC, no-RT, extraction or field blank), so PlateCheck doesn't guess." },
   instrument_omit: { group: "Structure", category: "review_warning", severity: "low", title: "Well omitted in instrument software",
     checks: "Wells excluded in the instrument software are surfaced rather than silently dropped.",
     why: "An omitted well changes the instrument's means and standard curves; the reason should be recorded." },
@@ -113,8 +116,11 @@ export const RULES = {
     checks: "At least one well has a control or standard role.",
     why: "Without identified controls, none of the control checks can run." },
   ntc_amplification: { group: "Controls", category: "review_warning", severity: "high", title: "NTC shows amplification",
-    checks: "No-template controls do not amplify. Amplification earlier than the NTC Ct threshold is rated high, later amplification medium.",
-    why: "Amplification in an NTC can indicate contamination or primer-dimer. The cause cannot be determined from Ct alone." },
+    checks: "No-template controls do not amplify. An amplifying NTC is rated high when it comes up fewer than the NTC margin of cycles after the sample with the highest Ct (the mean of its replicate wells; omitted wells and wells named as negatives are left out), or before the NTC Ct threshold minus the margin whatever the gap; otherwise medium. When no sample of the target has a Ct (or the margin is 0), it is rated high before the NTC Ct threshold, medium after.",
+    why: "Amplification in an NTC can indicate contamination or primer-dimer. The cause cannot be determined from Ct alone. How far it sits behind the samples says how much it could matter: if it is the same product, 8 cycles behind is under 1% of the weakest sample's signal and 2 cycles a quarter. In diagnostic probe assays MIQE 2.0 says any NTC probe signal means the run's results should not be reported." },
+  ntc_recurring: { group: "Controls", category: "review_warning", severity: "medium", title: "NTC also amplified in other runs",
+    checks: "When an NTC amplifies, the same target's NTCs are looked up in the earlier runs saved in this browser (by the run date in the file, else the run date). It is flagged when they also amplified in at least the configured number of the most recent earlier runs with that target. Copies of the same plate are left out.",
+    why: "NTC signal that comes back run after run points to a persistent source: carry-over of amplified product, a contaminated reagent, water or primer/probe lot, or (in dye assays) primer-dimer that forms every run. One run on its own can't show this. Runs are matched by target name only, so differently named assays aren't linked and two primer sets with the same name would be." },
   positive_control_failed: { group: "Controls", category: "data_issue", severity: "high", title: "Positive control did not amplify",
     checks: "Positive controls report a Ct/Cq.",
     why: "If the positive control failed, negative results for this target cannot be told apart from reaction failure." },
@@ -187,7 +193,10 @@ export const RULESET_FIELDS = [
   { key: "sdCtDependent", label: "Let the SD threshold rise for late Ct (Poisson sampling)", type: "bool" },
   { key: "sdPoissonK", label: "Late-Ct SD threshold as a multiple of the expected Poisson SD", type: "number", step: 0.1 },
   { key: "lateCtThreshold", label: "Note sample groups with a mean Ct above (0 = off)", type: "number", step: 1 },
-  { key: "ntcCtThreshold", label: "NTC amplification rated high below Ct", type: "number", step: 1 },
+  { key: "ntcMargin", label: "NTC margin (cycles): rate an amplifying NTC high if it comes up less than this many cycles after the sample with the highest Ct (0 = use only the Ct threshold below)", type: "number", step: 0.5 },
+  { key: "ntcCtThreshold", label: "NTC Ct threshold: rated high below this Ct when no sample has a Ct; with the margin on, also high below this Ct minus the margin", type: "number", step: 1 },
+  { key: "ntcRecurMin", label: "Recurring NTC: flag when this target's NTC also amplified in at least this many earlier runs (0 = off)", type: "number", step: 1 },
+  { key: "ntcRecurRuns", label: "Recurring NTC: number of earlier runs of this target to look back over (0 = off)", type: "number", step: 1 },
   { key: "expectNtc", label: "Expect an NTC for every target", type: "bool" },
   { key: "expectPositive", label: "Expect a positive control for every target", type: "bool" },
   { key: "expectNrt", label: "Expect a no-RT control for every target", type: "bool" },
@@ -206,7 +215,7 @@ export const RULESET_FIELDS = [
 export const DEFAULT_PROFILE = {
   id: "assaylint-default", name: "PlateCheck defaults", version: 1,
   values: { sdThreshold: 0.3, sdCtDependent: false, sdPoissonK: 1.5, lateCtThreshold: 35,
-    ntcCtThreshold: 35, expectNtc: true, expectPositive: false, expectNrt: false, nrtMargin: 5,
+    ntcMargin: 5, ntcCtThreshold: 35, ntcRecurMin: 1, ntcRecurRuns: 5, expectNtc: true, expectPositive: false, expectNrt: false, nrtMargin: 5,
     ctTolerance: 2, meltChecks: false, meltTmTolerance: 1, meltSecondaryRatio: 0.3, meltPeakSeparation: 2,
     effMin: 90, effMax: 110, r2Min: 0.98, minStdLevels: 3, minStdRange: 3 },
 };
@@ -246,6 +255,14 @@ export const REFERENCES = {
     text: "Schwarzenbach H, da Silva AM, Calin G, Pantel K. Data normalization strategies for microRNA quantification. Clin Chem. 2015;61(11):1333–1342." },
   harrow2012: { short: "Harrow et al. 2012 (GENCODE)", doi: "10.1101/gr.135350.111",
     text: "Harrow J, Frankish A, Gonzalez JM, et al. GENCODE: the reference human genome annotation for The ENCODE Project. Genome Res. 2012;22(9):1760–1774." },
+  kwok1989: { short: "Kwok & Higuchi 1989", doi: "10.1038/339237a0",
+    text: "Kwok S, Higuchi R. Avoiding false positives with PCR. Nature. 1989;339(6221):237–238." },
+  longo1990: { short: "Longo et al. 1990", doi: "10.1016/0378-1119(90)90145-h",
+    text: "Longo MC, Berninger MS, Hartley JL. Use of uracil DNA glycosylase to control carry-over contamination in polymerase chain reactions. Gene. 1990;93(1):125–128." },
+  huggett2020: { short: "Huggett et al. 2020", doi: "10.1093/clinchem/hvaa214",
+    text: "Huggett JF, Benes V, Bustin SA, et al. Cautionary note on contamination of reagents used for molecular detection of SARS-CoV-2. Clin Chem. 2020;66(11):1369–1372." },
+  conraths2006: { short: "Conraths & Schares 2006", doi: "10.1016/j.vetpar.2005.12.004",
+    text: "Conraths FJ, Schares G. Validation of molecular-diagnostic techniques in the parasitological laboratory. Vet Parasitol. 2006;136(2):91–98." },
 };
 const THRESHOLD_EVIDENCE = {
   sdThreshold: { refs: ["deronde2017", "ruizvillalba2021", "miqe2025"],
@@ -264,8 +281,17 @@ const THRESHOLD_EVIDENCE = {
     evidence: "MIQE 2.0: a sample counts as positive only if its Cq is at least 5 cycles before an amplifying negative control. Five cycles is 32-fold, so about 3% of the signal.",
     detail: "Any amplification in a no-RT well is still flagged as before. This setting adds a second, separate flag when the no-RT comes up fewer than this many cycles after the mean Ct of the samples it controls. PlateCheck matches a no-RT well to its sample by name (for example “c1 -RT” to “c1”); if no name matches it uses all sample wells of that target. The 5-cycle figure is the MIQE 2.0 rule for negative controls: 2⁵ = 32-fold, so genomic DNA would account for about 3% of the signal; 3.3 cycles would be 10%. Tighten it (7–10 cycles) for small fold changes, loosen it only if you correct for genomic DNA signal separately. Set 0 to switch the margin flag off." },
   ntcCtThreshold: { refs: ["miqe2009", "miqe2025", "ruizvillalba2021"],
-    evidence: "About 10 copies reach Ct 35 at 90–100% efficiency. MIQE gives NTC signal near Ct 40 as ignorable when the lowest sample is below Ct 35.",
-    detail: "MIQE 2.0 puts the lower limit of quantification near 10 copies per reaction (Ct about 35 at 90% efficiency) and the limit of detection at 3 copies (Ct about 37). An NTC before Ct 35 means roughly 10 or more contaminating copies, enough to change a quantity, so I rate it high. Later NTC signal is still reported, as medium. MIQE 2.0 also says a sample should count as positive only if its Cq comes at least 5 cycles before an amplifying negative control. If your targets come up late (miRNA, single cells, rare transcripts), compare the NTC with your latest sample, not with a fixed Ct." },
+    evidence: "About 10 copies reach Ct 35 at 90% efficiency. MIQE gives NTC signal near Ct 40 as ignorable when the lowest sample is below Ct 35.",
+    detail: "Used on its own only when no sample of the target has a Ct, or when the NTC margin is 0. MIQE 2.0 puts the lower limit of quantification near 10 copies per reaction (Ct about 35 at 90% efficiency) and the limit of detection at 3 copies (Ct about 37). An NTC before Ct 35 means roughly 10 or more contaminating copies, enough to change a quantity, so I rate it high; later NTC signal is reported as medium. With the margin on, an NTC before this Ct minus the margin (Ct 30 by default, roughly 250 copies) stays high whatever the gap to the samples: MIQE 2.0 notes that severe NTC contamination can invalidate a run, and a reagent that carries that much target is worth stopping for." },
+  ntcMargin: { refs: ["miqe2025", "miqe2009"],
+    evidence: "MIQE 2.0 (negative controls): a sample counts as positive only if its Cq is at least 5 cycles before an amplifying negative control. PlateCheck uses this for the NTC's rating only.",
+    detail: "Any amplification in an NTC is flagged. This setting decides how it is rated: high when the NTC comes up fewer than this many cycles after the sample with the highest Ct, medium when it is further behind. That sample is taken as the mean of its replicate wells (by biological unit, else sample name); omitted wells and wells whose name marks a negative (no-RT, NTC, water, blank, neg ctrl) are left out, so a mislabelled control can't set the rating. If the NTC signal is the same product and every well picked up the same amount (as from a contaminated reagent), a gap of d cycles is about 1/2^d of that sample's signal at 100% efficiency: 5 cycles about 3%, 3.3 cycles 10%, 2 cycles 25%. It does not hold for primer-dimer or for contamination that reached only some wells. MIQE 2.0 (p.645) states the 5-cycle rule for negative controls containing non-target nucleic acid; PlateCheck extends it to NTCs to set the rating only. MIQE (2009) gives the related example that NTC signal near Ct 40 can be ignored when the lowest sample is below Ct 35. In diagnostic probe assays MIQE 2.0 says any NTC probe signal means the run should not be reported; use your assay's own rule there. Tighten the margin (7–10 cycles) for small fold changes. When no sample has a Ct, or with 0 here, the fixed NTC Ct threshold is used instead." },
+  ntcRecurMin: { refs: ["kwok1989", "longo1990", "huggett2020", "conraths2006"],
+    evidence: "NTC signal that recurs across runs of one assay points to a persistent source (carry-over, a contaminated reagent or primer lot, or primer-dimer); a single run can't show it.",
+    detail: "When an NTC amplifies, PlateCheck looks at the earlier runs saved in this browser that have an NTC for the same target (matched by name, ignoring case) and counts those whose NTC also amplified. Earlier means by the run date written in the results file, else the run's date; copies of the same plate (the same wells and Cts) are left out. With the default 1, two runs in a row are enough for a medium review flag. Kwok and Higuchi (1989) describe how traces of earlier PCR product cause false positives and how to keep pre- and post-PCR work apart; Longo et al. (1990) introduced dUTP/UNG treatment against carry-over, which only removes product that was itself made with dUTP; Huggett et al. (2020) report commercial reagents contaminated with target sequences; Conraths and Schares (2006) recommend continuous monitoring of a PCR test's performance, for example with Shewhart-CUSUM control charts. The count of 1 is my choice, not a published number: in a public coral dataset the same assay's NTC came up on two consecutive plates (one at a primer-dimer Tm, one at the product's Tm), which a higher number would miss. Compare the NTC Tm with the product to tell the causes apart. Raise the number if your NTCs often show stray late signal. Set 0 to switch the check off." },
+  ntcRecurRuns: { refs: ["conraths2006"],
+    evidence: "How far back to look: the most recent earlier runs with the same target. My rule of thumb; no paper sets the window.",
+    detail: "Only the most recent earlier runs with the same target count, so a contamination that was cleaned up long ago doesn't keep flagging new runs. Five is my rule of thumb, not a published number. Set 0 to switch the check off." },
   expectNtc: { refs: ["miqe2009", "miqe2025"],
     evidence: "MIQE asks for NTCs on each plate or batch of samples.",
     detail: "NTCs pick up reagent contamination and, in dye-based assays, primer-dimer. MIQE (2009) says they should be included on each plate or batch, with the rules for rejecting data set in advance." },
@@ -310,13 +336,14 @@ for (const f of RULESET_FIELDS) Object.assign(f, THRESHOLD_EVIDENCE[f.key]);
 const RULE_EVIDENCE = {
   late_ct: THRESHOLD_EVIDENCE.lateCtThreshold,
   nrt_margin: THRESHOLD_EVIDENCE.nrtMargin,
+  ntc_recurring: THRESHOLD_EVIDENCE.ntcRecurMin,
   std_curve_range: THRESHOLD_EVIDENCE.minStdRange,
   rna_type_reference_mismatch: { refs: ["schwarzenbach2015"], evidence: "Schwarzenbach et al. (2015) review miRNA normalisation and note that reference genes of the same RNA class are preferred." },
   mirna_no_small_rna_reference: { refs: ["schwarzenbach2015"], evidence: "Small RNAs (snoRNAs, snRNAs, stable miRNAs, spike-ins) are the references used for miRNAs; Schwarzenbach et al. (2015) compare them." },
   lncrna_no_nrt: { refs: ["harrow2012", "miqe2009", "miqe2025"], evidence: "In GENCODE the most common lncRNA transcript has two exons, against four for protein-coding ones (Harrow et al. 2012). MIQE asks for a no-RT control, at least for new RNA preps." },
   missing_ct: { refs: ["miqe2025", "forootan2017"], evidence: "Below 3 copies per well Poisson sampling means some replicates get no template at all." },
   replicate_dispersion: THRESHOLD_EVIDENCE.sdThreshold,
-  ntc_amplification: THRESHOLD_EVIDENCE.ntcCtThreshold,
+  ntc_amplification: THRESHOLD_EVIDENCE.ntcMargin,
   positive_control_failed: THRESHOLD_EVIDENCE.expectPositive,
   nrt_amplification: { refs: ["miqe2025", "miqe2009"],
     evidence: "MIQE 2.0: a sample counts as positive only if its Cq is at least 5 cycles before an amplifying negative control. Five cycles is about 32-fold, or 3% of the signal." },
@@ -424,6 +451,12 @@ export function nrtBaseName(s) {
   return out.replace(/^[\s_()[\]:,-]+|[\s_()[\]:,-]+$/g, "").replace(/\s+/g, " ");
 }
 const fmtRaw = v => (v == null ? "(empty)" : `'${v}'`);
+const fmtPct = p => `${p >= 10 ? p.toFixed(0) : p >= 1 ? p.toFixed(1) : p.toPrecision(2)}%`;
+const fmtGap = g => (Math.abs(g) < 0.005 ? "0" : g.toFixed(2));
+const fmtNum = x => String(Math.round(x * 100) / 100);
+// Sample wells whose name marks a negative ("c1 -RT", "No RT", "NTC", "water", "blank", "Neg Ctrl"); IgG and mock stay samples.
+const NEG_NAME_RE = /(^|[^a-z0-9])(no[\s_-]?rt|nrt|minus[\s_-]?rt|-rt|rt-|ntc|no[\s_-]?template|water|h2o|blank|neg(ative)?[\s_.-]?(ctrl|control))($|[^a-z0-9])/i;
+const isNegName = r => [r.sample, r.bio_unit, r.group].some(x => x != null && NEG_NAME_RE.test(String(x)));
 const f2 = x => (x == null ? "—" : x.toFixed(2));
 export async function sha256(text) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -465,7 +498,16 @@ export const ctNum = (ct, dc = false) => (isNoAmp(ct) ? null : toNum(ct, dc));
 const isNonNumeric = (ct, dc) => !isNoAmp(ct) && ctNum(ct, dc) === null;
 // Also "<target> NTC" / "<target> no template", as LightCycler users name wells ("gapdh no template"). "water" and
 // "blank" only count on their own: at the end of a longer name they could be a treatment.
-const NTC_NAME_RE = /^(ntc|no[\s_-]?template([\s_-]?control)?|water|h2o|blank)$|^\S.*[\s_-](ntc|no[\s_-]?template([\s_-]?control)?)$/i;
+const NTC_NAME_RE = /^(ntc|no[\s_-]?template([\s_-]?control)?|water|h2o|blank)([\s_-]?[a-z0-9]{1,2})?$|^\S.*[\s_-](ntc|no[\s_-]?template([\s_-]?control)?)$/i;
+// "blank vtg": a blank followed by one short word, usually its target abbreviated (published zebrafish CFX exports name
+// them "blank vtg" for vtg1, "blank elf" for ef1a). "<word> blank" only when the word is the well's target, since a word
+// before "blank" can be a treatment. The guess is shown for the user to confirm, like the other roles guessed from names.
+const isBlankForTarget = (sample, target) => { const t = String(target ?? "").trim().toLowerCase(), x = String(sample ?? "").trim().toLowerCase();
+  return /^blank[\s_-]+[a-z0-9]{1,8}$/.test(x) || (!!t && (x === `${t} blank` || x === `${t}_blank`)); };
+// The NTC guess from a sample name that effectiveRows makes; the import preview counts with it.
+export const looksLikeNtcName = (sample, target) => !!sample && (NTC_NAME_RE.test(String(sample).trim()) || isBlankForTarget(sample, target));
+// Sample names that say "negative control" without saying which kind (NTC, no-RT, extraction or field blank): not guessed.
+const NEG_SAMPLE_RE = /^(neg(ative)?([\s_.-]?(ctrl|control|ctl))?|(fc|field|ext(raction)?|ec|nec)[\s_.-]?(neg(ative)?|blank|ctrl|control)|extraction[\s_-]?blank|negative[\s_-]?sample)([\s_-]?[a-z0-9]{1,2})?$/i;
 // No-RT controls are usually named after their sample: "c1 noRT", "c1 -RT", "c1_RT-", "NRT c1", "c1 minus RT".
 // Sample names that describe the reaction rather than the biological sample (ChIP, RIP, MeDIP, MSRE layouts).
 const ASSAY_WORD_RE = /^(ip|chip|pull-?down|input|igg|mock( ip)?|no[ -]?ab|beads|digested|undigested|cut|uncut|mock digest)$/i;
@@ -1073,7 +1115,8 @@ export function normalizeExperiment(exp) {
   if (isObj(exp.reviews)) for (const [id, r] of Object.entries(exp.reviews)) {
     if (!isObj(r)) continue;
     reviews[id] = { ...(DISPOSITIONS.includes(r.disposition) ? { disposition: r.disposition } : {}), ...(typeof r.note === "string" ? { note: r.note } : {}),
-      by: asStr(r.by) || "unknown", at: asStr(r.at) || now, rule: asStr(r.rule), rule_version: asStr(r.rule_version), title: asStr(r.title), description: asStr(r.description), ...(typeof r.evidence === "string" ? { evidence: r.evidence } : {}) };
+      by: asStr(r.by) || "unknown", at: asStr(r.at) || now, rule: asStr(r.rule), rule_version: asStr(r.rule_version), title: asStr(r.title), description: asStr(r.description), ...(typeof r.evidence === "string" ? { evidence: r.evidence } : {}),
+      ...(typeof r.rkey === "string" ? { rkey: r.rkey } : {}), ...(["high", "medium", "low", "info"].includes(r.severity) ? { severity: r.severity } : {}) };
   }
   exp.reviews = reviews;
   exp.targets = cleanTargets(exp.targets); // genes and RNA types per target (web/genes.js)
@@ -1097,7 +1140,7 @@ export function effectiveRows(exp, parsed) {
     const [group] = take("group"), [quantity] = take("quantity"), [pair] = take("pair"), [factor2] = take("factor2");
     let role, roleSource;
     if (ROLES.includes(m.role)) [role, roleSource] = [m.role, "user"];
-    else if (sample && NTC_NAME_RE.test(sample.trim()) && (!r.role || r.role === "sample"))
+    else if (sample && (NTC_NAME_RE.test(sample.trim()) || isBlankForTarget(sample, target)) && (!r.role || r.role === "sample"))
       [role, roleSource] = ["ntc", r.role ? `inferred from sample name (file task '${r.roleRaw}')` : "inferred from sample name"];
     else if (sample && NRT_NAME_RE.test(sample.trim()) && (!r.role || r.role === "sample"))
       [role, roleSource] = ["nrt", r.role ? `inferred from sample name (file task '${r.roleRaw}')` : "inferred from sample name"];
@@ -1123,7 +1166,19 @@ export function effectiveRows(exp, parsed) {
 // decision survives rows moving but not values changing. A decision about different values is stale: it isn't applied
 // and the flag needs a fresh look. Every reader of exp.reviews goes through reviewOf().
 export const evidenceKey = f => String(f?.evidence ?? "").replace(/source lines? \d+(?:,\s*\d+)*;?\s*/gi, "").trim();
-const differs = (r, f) => !!((r.description && f.description && r.description !== f.description) || (r.evidence && r.evidence !== evidenceKey(f)));
+// Flags whose wording carries comparisons that move for reasons other than the well itself (the NTC gap, other runs)
+// set rkey: the facts the decision was about. The decision then holds while those facts are the same and the severity
+// has not gone up. A decision saved before rkey existed holds when its description matches (legacySeverity: the
+// severity the flag had then).
+const differs = (r, f) => {
+  if (typeof f.rkey === "string") {
+    const key = typeof r.rkey === "string" ? r.rkey : !r.description || r.description === f.description ? f.rkey : null;
+    if (key !== f.rkey) return true;
+    const was = r.severity || f.legacySeverity || f.severity;
+    return SEV_RANK[f.severity] < SEV_RANK[was];
+  }
+  return !!((r.description && f.description && r.description !== f.description) || (r.evidence && r.evidence !== evidenceKey(f)));
+};
 export function staleReview(reviews, f) { const r = reviews?.[f.id]; return !!(r && differs(r, f)); }
 export function reviewOf(reviews, f) { return staleReview(reviews, f) ? null : reviews?.[f.id] || null; }
 // Saved runs from before stable IDs keyed per-well decisions by file line. Move each to the new ID when it was made on
@@ -1147,7 +1202,10 @@ export function summarize(findings, reviews = {}, hasData = true) {
   const count = (list, key) => Object.fromEntries([...groupBy(list, f => f[key])].map(([k, v]) => [k, v.length]));
   return { status, label: STATUS_LABEL[status] + (status === "findings_present" && !open.length ? " (all reviewed)" : ""),
     total: real.length, open: open.length, reviewed: real.filter(f => { const d = reviewOf(reviews, f)?.disposition; return d && d !== "unreviewed"; }).length,
-    bySeverity: count(findings, "severity"), byCategory: count(findings, "category") };
+    bySeverity: count(findings, "severity"), byCategory: count(findings, "category"),
+    // Saved decisions that no longer match a flag (the flag went away, or its values changed), so the user can be told.
+    staleDecisions: Object.entries(reviews || {}).filter(([id, r]) => r?.disposition && r.disposition !== "unreviewed"
+      && !findings.some(f => (f.id === id || f.legacyId === id) && !(f.id === id && differs(r, f)))).length };
 }
 
 const SEV_RANK = { high: 0, medium: 1, low: 2, info: 3 };
@@ -1166,7 +1224,7 @@ function cachedCurves(kind, text, extra, make) {
 }
 // Plate size stated in the results file's run details ("Block Type = 384-Well Block"), or null.
 const statedPlate = parsed => { const m = Object.entries(parsed?.metadata || {}).map(([k, v]) => `${k} ${v}`).join(" ").match(/\b(96|384)[- ]?well/i); return m ? Number(m[1]) : null; };
-export function analyze(exp) {
+export function analyze(exp, opts = {}) {
   const v = exp.ruleset.values;
   const res = { findings: [], notAssessed: [], checksRun: [], replicateGroups: [], bioSummary: [], controls: [], stdCurves: [],
     amp: null, melt: null, parsed: null, rows: [], ruleset: { id: rulesetId(exp.ruleset), ...exp.ruleset }, appVersion: APP_VERSION };
@@ -1311,11 +1369,58 @@ export function analyze(exp) {
   const targets = [...new Set(active.map(r => r.target).filter(Boolean))];
   const CTRL = [["ntc", "expectNtc", "No-template control (NTC)"], ["positive", "expectPositive", "Positive control"], ["nrt", "expectNrt", "No-RT control"]];
   const expected = CTRL.filter(c => v[c[1]]).map(c => c[2]);
-  res.checksRun.push(`Controls: expected for every target: ${expected.join(", ") || "none"}; behaviour of all NTC, positive and no-RT wells present (NTC rated high below Ct ${v.ntcCtThreshold}` + (v.nrtMargin > 0 ? `; an amplifying no-RT should trail its samples by ${v.nrtMargin} cycles)` : ")"));
+  res.checksRun.push(`Controls: expected for every target: ${expected.join(", ") || "none"}; behaviour of all NTC, positive and no-RT wells present (an amplifying NTC rated high when ` + (v.ntcMargin > 0 ? `fewer than ${v.ntcMargin} cycles after the sample with the highest Ct, or before Ct ${v.ntcCtThreshold - v.ntcMargin} whatever the gap, or below Ct ${v.ntcCtThreshold} when no sample has a Ct` : `below Ct ${v.ntcCtThreshold}`) + (v.nrtMargin > 0 ? `; an amplifying no-RT should trail its samples by ${v.nrtMargin} cycles)` : ")"));
   for (const c of CTRL) if (!v[c[1]]) res.notAssessed.push(`${c[2]}s: not expected by the selected rule set, so their absence is not flagged. Any that are present are still checked.`);
   // One pass over the rows (target × role), not one per target: on a 9,216-well chip the per-target scans took most
   // of the time of every re-analysis.
   const byTR = groupBy(active, r => `${r.target}\n${r.role}`), wsOf = (t, role) => byTR.get(`${t}\n${role}`) || [];
+  // The samples an NTC is compared with: replicate groups (biological unit, else sample name) of the target, without
+  // omitted wells and wells whose name marks a negative (no-RT, NTC, water, blank, neg ctrl). Worked out once per target.
+  const refs = new Map(), ntcRef = t => {
+    if (refs.has(t)) return refs.get(t);
+    const ok = wsOf(t, "sample").filter(x => !x.omit && !isNegName(x) && ctNum(x.ct, x.dc) !== null);
+    const groups = [...groupBy(ok, x => String(x.bio_unit ?? x.sample ?? x.key ?? x.well))].map(([unit, ws]) => ({ unit, n: ws.length, mean: stats(ws.map(x => ctNum(x.ct, x.dc))).mean }))
+      .sort((a, b) => b.mean - a.mean);
+    const tms = ok.map(x => toNum(x.tm, x.dc)).filter(x => x !== null);
+    const out = { groups, top: groups[0] || null, tm: tms.length ? median(tms) : null };
+    refs.set(t, out); return out;
+  };
+  // An amplifying NTC, rated by the gap to the sample group with the highest mean Ct (the one contamination would change
+  // most; MIQE 2.0's 5-cycle rule for negative controls, used here for the rating only). An NTC before
+  // ntcCtThreshold - ntcMargin stays high whatever the gap; with no sample Ct the fixed threshold decides. `t` is the
+  // target compared with: the NTC's own, or (assumed) the only target on a plate whose NTC has no target label.
+  const ntcPlateTargets = [...new Set(active.filter(x => x.role === "sample" && x.target).map(x => x.target))];
+  const rateNtc = (r, t, c, assumed = false) => {
+    const ref = t ? ntcRef(t) : { groups: [], top: null, tm: null }, top = ref.top, m = v.ntcMargin, thr = v.ntcCtThreshold;
+    const gap = top ? c - top.mean : null, byGap = gap !== null && m > 0, floor = m > 0 ? thr - m : null;
+    const gross = floor !== null && c < floor, high = (byGap && gap < m - 1e-9) || gross || (!byGap && c < thr);
+    const early = ref.groups.length > 0 && c < ref.groups.at(-1).mean;
+    const ev = [`source line ${r.line}`];
+    if (assumed) ev.push(`the well has no target label; compared with '${t}', the only target with samples on this plate`);
+    if (top) {
+      ev.push(`sample with the highest Ct: '${top.unit}' (mean Ct ${top.mean.toFixed(2)}, ${top.n} well(s)); gap ${fmtGap(gap)} cycles`);
+      if (byGap) ev.push(`${gap < m - 1e-9 ? "<" : "≥"} NTC margin ${m}; ${ref.groups.filter(g => c - g.mean < m - 1e-9).length} of ${ref.groups.length} sample group(s) of '${t}' within the margin`);
+      else ev.push(`NTC margin is off; Ct ${r.ct} ${c < thr ? "<" : "≥"} threshold ${thr}`);
+      ev.push(gap > 0 ? `if this is the same product and every well picked up the same amount (for example from a contaminated reagent), it would be about ${fmtPct(100 / 2 ** gap)} of that sample's signal at 100% efficiency`
+        : "the NTC comes up as early as that sample or earlier, so it could be all of its signal");
+    } else {
+      const why = !t ? `the well has no target label${ntcPlateTargets.length ? ` and the plate has ${ntcPlateTargets.length} targets (${ntcPlateTargets.slice(0, 6).join(", ")}), so it can't be matched to one` : ""}`
+        : !wsOf(t, "sample").length ? (ntcPlateTargets.length ? `no sample well on this plate has the target '${t}' (the samples' targets: ${ntcPlateTargets.slice(0, 6).join(", ")})` : "the plate has no sample wells")
+        : `no sample of '${t}' has a usable Ct (omitted wells and wells named as negatives are left out)`;
+      ev.push(`Ct ${r.ct} ${c < thr ? "<" : "≥"} threshold ${thr}; ${why}, so the gap to the samples could not be worked out`);
+      if (t && !wsOf(t, "sample").length && ntcPlateTargets.length) ev.push("check this NTC's target label");
+    }
+    if (gross) ev.push(`before Ct ${fmtNum(floor)} (roughly ${Math.round(10 * 1.9 ** (35 - floor))} or more copies, taking 10 copies at Ct 35 and 90% efficiency): reagent or gross contamination is possible whatever the gap, and MIQE 2.0 notes that severe NTC contamination can invalidate a run`);
+    if (early) ev.push(`the NTC comes up before every sample group of '${t}', which is more often a baseline or noise crossing than template`);
+    const ntm = toNum(r.tm, r.dc);
+    if (ntm !== null && ref.tm !== null) ev.push(`NTC Tm ${fmtNum(ntm)} °C against ${fmtNum(ref.tm)} °C for the product (median of the samples)` + (Math.abs(ntm - ref.tm) > v.meltTmTolerance ? ": a different product, so primer-dimer is more likely than template" : ""));
+    add("ntc_amplification", r.line, { ...at(r), uncertain: true, severity: high ? "high" : "medium",
+      rkey: `${r.key || r.well}|${r.target ?? ""}|${String(r.ct ?? "").trim()}`, legacySeverity: c < thr ? "high" : "medium",
+      description: r.target ? `NTC well ${name(r)} reports Ct ${r.ct} for '${r.target}'.` : `NTC well ${name(r)} reports Ct ${r.ct} and has no target label.`, evidence: ev.join("; "),
+      next_check: early ? "Look at this well's amplification curve and the baseline first: a crossing before every sample is more often noise or a baseline artefact than template. If the curve is real, treat it as contamination."
+        : !r.target ? "Give this well its target in the plate map (Plate step), so it is compared with the right samples. Then review its amplification and melt curves."
+        : "Review the amplification and melt curves for this well. Compare its Tm with the product; consider repeating with fresh reagents." });
+  };
   for (const t of targets) for (const [role, flag, label] of CTRL) {
     const ws = wsOf(t, role), na = exp.controlNA?.[`${role}|${t}`];
     res.controls.push({ target: t, role, label, expected: !!v[flag], wells: wl(ws), na: na ? na.reason : null,
@@ -1329,10 +1434,7 @@ export function analyze(exp) {
     }
     for (const r of ws) {
       const c = ctNum(r.ct, r.dc);
-      if (role === "ntc" && c !== null) add("ntc_amplification", r.line, { ...at(r), uncertain: true, severity: c < v.ntcCtThreshold ? "high" : "medium",
-        description: `NTC well ${name(r)} reports Ct ${r.ct} for '${t}'.`,
-        evidence: `source line ${r.line}; Ct ${r.ct} ${c < v.ntcCtThreshold ? "<" : "≥"} threshold ${v.ntcCtThreshold}`,
-        next_check: "Review the amplification and melt curves for this well. Compare its Tm with the product; consider repeating with fresh reagents." });
+      if (role === "ntc" && c !== null) rateNtc(r, t, c);
       if (role === "positive" && isNoAmp(r.ct)) add("positive_control_failed", r.line, { ...at(r),
         description: `Positive control ${name(r)} for '${t}' did not amplify.`, evidence: `source line ${r.line}; raw Ct ${fmtRaw(r.ct)}`,
         next_check: "Check the positive control template and the reaction setup before interpreting negatives for this target." });
@@ -1357,6 +1459,59 @@ export function analyze(exp) {
         }
       }
     }
+  }
+  // NTC wells that amplified but carry no target label are not in any target's loop above.
+  for (const r of active.filter(x => x.role === "ntc" && !x.target)) {
+    const c = ctNum(r.ct, r.dc);
+    if (c !== null) rateNtc(r, ntcPlateTargets.length === 1 ? ntcPlateTargets[0] : null, c, ntcPlateTargets.length === 1);
+  }
+  for (const [label, ws] of groupBy(active.filter(x => x.role === "sample" && NEG_SAMPLE_RE.test(String(x.sample ?? "").trim())), x => String(x.sample).trim())) {
+    const amp = ws.filter(x => ctNum(x.ct, x.dc) !== null);
+    add("negative_named_sample", `negative_named_sample|${label}`, { wells: wl(ws), lines: ln(ws), sample: label, uncertain: true,
+      description: `${ws.length} well(s) named '${label}' are analysed as samples.`,
+      evidence: `wells ${wl(ws).join(", ")}; ` + (amp.length ? `${amp.length} amplified (${amp.slice(0, 6).map(x => `${name(x)} Ct ${x.ct}${x.target ? ` '${x.target}'` : ""}`).join(", ")})` : "none amplified"),
+      next_check: "If these are negative controls, give them their role on the Plate step (NTC, or No-RT for a minus-RT control) so they are checked as controls and left out of the sample analysis. If they really are samples, mark this flag as not applying." });
+  }
+  // NTC signal that recurs across runs of the same target. The other runs come from the caller (app.js passes the
+  // runs saved in this browser), so this file stays free of storage. Only earlier runs count (by the run date in the
+  // file, else the run date, else last saved); copies of the same plate are recognised by their wells and Cts and left
+  // out. Targets are matched by name, ignoring case and surrounding spaces. Other runs are named by date only.
+  const recurMin = Math.floor(v.ntcRecurMin), recurWin = Math.floor(v.ntcRecurRuns);
+  const own = ntcSummary(res), lcT = s => String(s ?? "").trim().toLowerCase();
+  // A run is later only if it is later at the precision both dates have: a same-day run without a time counts as earlier.
+  const laterThan = (a, b) => { const n = Math.min(a.length, b.length); return a.slice(0, n) > b.slice(0, n); };
+  const whenOf = x => normWhen(x.ntc?.d) || normWhen(x.date) || normWhen(x.updated), now = normWhen(own.d) || normWhen(exp.date) || normWhen(exp.updated);
+  const hist = Array.isArray(opts.history) ? opts.history.filter(x => x && typeof x === "object" && x.id !== exp.id && x.ntc && Array.isArray(x.ntc.t) && Array.isArray(x.ntc.h)) : null;
+  if (recurMin < 1 || recurWin < 1) res.notAssessed.push("NTC across runs: switched off in the rule set.");
+  else if (!hist) res.notAssessed.push("NTC across runs: other saved runs were not available here, so NTC signal that recurs from run to run was not checked.");
+  else {
+    const seenId = new Set(), seenFp = new Set(own.fp ? [own.fp] : []), earlier = [];
+    for (const x of [...hist].sort((a, b) => (whenOf(a) < whenOf(b) ? 1 : whenOf(a) > whenOf(b) ? -1 : 0))) {
+      const w = whenOf(x);
+      if (seenId.has(x.id) || (x.ntc.fp && seenFp.has(x.ntc.fp)) || (w && now && laterThan(w, now))) continue;
+      seenId.add(x.id); if (x.ntc.fp) seenFp.add(x.ntc.fp); earlier.push(x);
+    }
+    res.checksRun.push(earlier.length ? `NTC across runs: an amplifying NTC is compared with the NTCs of the same target in up to ${recurWin} earlier saved run(s) (${earlier.length} earlier run(s) saved, copies of the same plate left out); flagged when they also amplified in at least ${recurMin}. Only runs saved in the browser that made this analysis are compared; a packet opened in another browser is compared with that browser's runs`
+      : "NTC across runs: no earlier runs are saved in this browser yet, so there was nothing to compare with");
+    const tooFew = [];
+    for (const t of targets) {
+      const mine = wsOf(t, "ntc").filter(r => ctNum(r.ct, r.dc) !== null);
+      if (!mine.length || !earlier.length) continue;
+      const runs = earlier.filter(x => x.ntc.t.some(y => lcT(y) === lcT(t))).slice(0, recurWin);
+      if (runs.length < recurMin) { tooFew.push(`'${t}' (${runs.length})`); continue; }
+      const hitOf = x => x.ntc.h.filter(y => y && lcT(y.target) === lcT(t) && Number.isFinite(y.ct) && y.ct > 0);
+      const hits = runs.filter(x => hitOf(x).length), clean = runs.filter(x => !hitOf(x).length);
+      if (hits.length < recurMin) continue;
+      const label = x => whenOf(x) || "a run with no date";
+      add("ntc_recurring", `ntc_recurring|${t}`, { target: t, wells: wl(mine), lines: ln(mine), uncertain: true, rkey: lcT(t),
+        description: `The NTC for '${t}' also amplified in earlier runs of this target.`,
+        evidence: `this run: ${mine.map(r => `${name(r)} Ct ${r.ct}`).join(", ")}. Earlier runs of '${t}' whose NTC amplified (${hits.length} of the last ${runs.length}): `
+          + hits.map(x => `${label(x)} (NTC Ct ${hitOf(x).map(y => fmtNum(y.ct)).join(", ")})`).join("; ")
+          + (clean.length ? `. Earlier runs with a clean NTC: ${clean.map(label).join("; ")}` : "")
+          + ". Open them from Your runs, which shows each run's date. Runs are matched by target name only",
+        next_check: "Compare the NTC Tm with the product: a different Tm points to primer-dimer. If it matches, a similar Ct in every NTC and every run points to a reagent, water or primer lot (replace one at a time); scattered NTCs at varying Ct point to carry-over (clean pipettes and benches, keep pre- and post-PCR work apart, and consider dUTP/UNG master mixes for future runs)." });
+    }
+    if (tooFew.length) res.notAssessed.push(`NTC across runs: fewer earlier saved runs with the target than the ${recurMin} needed for ${tooFew.join(", ")}.`);
   }
   if (active.length && !active.some(r => ["ntc", "positive", "nrt", "standard"].includes(r.role)))
     add("no_control_roles", "all", { description: "No well has an NTC, positive, no-RT or standard role.",
@@ -1596,6 +1751,48 @@ export function analyze(exp) {
 }
 
 // ---------------------------------------------------------------- run comparison (FR-7)
+// What a run's NTCs showed, kept with each saved run (store.js) so other runs can check NTC signal across runs without
+// re-analysing everything: t = targets with an NTC well; h = one entry per target whose NTC amplified (earliest Ct, number
+// of wells); fp = fingerprint of the NTC and sample wells (well, target, Ct to 2 decimals), so a re-import or re-export
+// of the same plate is recognised; d = the run date stated in the results file, if any.
+export function ntcSummary(res) {
+  const rows = (res?.rows || []).filter(r => r.role !== "empty"), ntc = rows.filter(r => r.role === "ntc" && r.target);
+  const hits = new Map();
+  for (const r of ntc) {
+    const c = ctNum(r.ct, r.dc); if (c === null) continue;
+    const e = hits.get(r.target) || { target: r.target, ct: c, n: 0 }; e.n++; e.ct = Math.min(e.ct, c); hits.set(r.target, e);
+  }
+  const fpRows = rows.filter(r => r.role === "ntc" || r.role === "sample").map(r => { const c = ctNum(r.ct, r.dc); return `${r.key || r.well}|${String(r.target ?? "").trim().toLowerCase()}|${c === null ? "-" : c.toFixed(2)}`; }).sort();
+  return { t: [...new Set(ntc.map(r => r.target))].slice(0, 500), h: [...hits.values()].slice(0, 500), fp: fpRows.length ? fnv(fpRows.join("\n")) : "", d: fileRunDate(res?.parsed) };
+}
+const fnv = str => { let a = 0x811c9dc5, b = 0x01000193 ^ str.length; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193) >>> 0; b = Math.imul(b ^ c, 0x5bd1e995) >>> 0; } return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0"); };
+// "YYYY-MM-DD HH:MM" (or "YYYY-MM-DD") from a run date or ISO time, "" if there is none.
+const normWhen = x => { const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(String(x ?? "").trim()); return m ? m[1] + (m[2] ? ` ${m[2]}` : "") : ""; };
+// The date the run was done, as the instrument wrote it in the file's run details ("Experiment Run End Time",
+// "Run Start/End Date/Time", "Run DateTime", "Run Date"). Export and analysis dates ("Date Created") are not used.
+// Returns "YYYY-MM-DD HH:MM", "YYYY-MM-DD" or null.
+export function fileRunDate(parsed) {
+  const md = Object.entries(parsed?.metadata || {}).map(([k, val]) => [k.replace(/^[*\s]+/, "").replace(/[:\s]+$/, "").replace(/\s+/g, " ").toLowerCase(), String(val ?? "").trim()]);
+  const KEYS = ["experiment run end time", "run end date/time", "run end data/time", "run end time", "run start date/time", "run start data/time", "run datetime", "run date/time", "run date"];
+  for (const k of KEYS) { const hit = md.find(([key, val]) => key === k && val); const d = hit && parseRunDate(hit[1]); if (d) return d; }
+  return null;
+}
+const pad2 = n => String(n).padStart(2, "0");
+function parseRunDate(s) {
+  const hm = (h, mi, ap) => { h = Number(h); if (ap && h <= 12) { if (/pm/i.test(ap) && h < 12) h += 12; if (/am/i.test(ap) && h === 12) h = 0; } return h < 24 && Number(mi) < 60 ? ` ${pad2(h)}:${mi}` : ""; };
+  const ok = (y, mo, d) => y >= 1990 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31;
+  let m = /(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?)?/i.exec(s);
+  if (m && ok(+m[1], +m[2], +m[3])) return `${m[1]}-${pad2(m[2])}-${pad2(m[3])}` + (m[4] ? hm(m[4], m[5], m[6]) : "");
+  m = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?)?/i.exec(s);
+  if (m) {
+    let [mo, d] = [+m[1], +m[2]]; if (mo > 12 && d <= 12) [mo, d] = [d, mo]; // instruments write month first unless that can't be
+    const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    if (ok(y, mo, d)) return `${y}-${pad2(mo)}-${pad2(d)}` + (m[4] ? hm(m[4], m[5], m[6]) : "");
+  }
+  const t = Date.parse(s.replace(/\b([A-Z]{3,4})(?=\s+\d{4}\b)/, "")); // "Thu Mar 05 21:46:44 EST 2018"
+  if (Number.isFinite(t)) { const d = new Date(t); if (ok(d.getFullYear(), d.getMonth() + 1, d.getDate())) return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+  return null;
+}
 export function compareRuns(a, ra, b, rb) {
   const get = [["Title", e => e.title], ["Run date", e => e.date], ["Operator", e => e.operator], ["Project", e => e.project],
     ["Results file", e => e.source?.name], ["Results checksum", e => e.source?.sha256], ["Results format", e => FORMATS[e.source?.format]],

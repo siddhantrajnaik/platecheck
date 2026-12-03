@@ -57,10 +57,18 @@ test("thresholds are configurable and rule severity follows them", async () => {
   const e = await demoExp();
   e.ruleset.values.sdThreshold = 5;
   assert.ok(!rules(C.analyze(e)).has("replicate_dispersion"));
+  // the demo NTC (Ct 33.2) is 7.1 cycles after the latest GENE1 sample: medium by the default 5-cycle margin, high by a 10-cycle one
+  const ntcSev = () => C.analyze(e).findings.find(x => x.rule === "ntc_amplification").severity;
+  assert.equal(ntcSev(), "medium");
+  e.ruleset.values.ntcMargin = 10;
+  assert.equal(ntcSev(), "high");
+  // with the margin off the Ct threshold decides: high below 35, medium below 30
+  e.ruleset.values.ntcMargin = 0;
+  assert.equal(ntcSev(), "high");
   e.ruleset.values.ntcCtThreshold = 30;
-  assert.equal(C.analyze(e).findings.find(x => x.rule === "ntc_amplification").severity, "medium");
+  assert.equal(ntcSev(), "medium");
   const changed = C.rulesetChanges(e.ruleset).map(c => c.key);
-  assert.ok(changed.includes("sdThreshold") && changed.includes("ntcCtThreshold"));
+  assert.ok(changed.includes("sdThreshold") && changed.includes("ntcCtThreshold") && changed.includes("ntcMargin"));
 });
 
 test("control marked not applicable replaces the missing-control finding", async () => {
